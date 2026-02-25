@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>トマトインベーダー🍅</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@400;700&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #fff5f0;
+    font-family: 'M PLUS Rounded 1c', sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  h1 {
+    font-family: 'Dela Gothic One', sans-serif;
+    font-size: 2.2rem;
+    color: #c0392b;
+    text-shadow: 3px 3px 0 #f9a825;
+    margin-bottom: 8px;
+    letter-spacing: 2px;
+  }
+
+  #hud {
+    display: flex;
+    gap: 40px;
+    margin-bottom: 10px;
+    font-size: 1.1rem;
+    color: #555;
+    font-weight: 700;
+  }
+
+  #hud span { color: #c0392b; font-size: 1.3rem; }
+
+  #gameCanvas {
+    border: 4px solid #c0392b;
+    border-radius: 12px;
+    background: #fffdf5;
+    box-shadow: 8px 8px 0 #f9a825, 0 0 40px rgba(192,57,43,0.15);
+    cursor: none;
+    display: block;
+  }
+
+  #overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+  }
+
+  #overlay.hidden { display: none; }
+
+  .panel {
+    background: #fff5f0;
+    border: 4px solid #c0392b;
+    border-radius: 20px;
+    padding: 40px 50px;
+    text-align: center;
+    box-shadow: 8px 8px 0 #f9a825;
+    max-width: 380px;
+  }
+
+  .panel h2 {
+    font-family: 'Dela Gothic One', sans-serif;
+    font-size: 2rem;
+    color: #c0392b;
+    margin-bottom: 16px;
+  }
+
+  .panel p {
+    color: #555;
+    font-size: 1rem;
+    margin-bottom: 8px;
+    line-height: 1.6;
+  }
+
+  button {
+    margin-top: 20px;
+    background: #c0392b;
+    color: #fff;
+    border: none;
+    padding: 14px 40px;
+    font-family: 'Dela Gothic One', sans-serif;
+    font-size: 1.2rem;
+    border-radius: 50px;
+    cursor: pointer;
+    box-shadow: 4px 4px 0 #f9a825;
+    transition: transform 0.1s, box-shadow 0.1s;
+    letter-spacing: 2px;
+  }
+
+  button:hover { transform: translate(-2px,-2px); box-shadow: 6px 6px 0 #f9a825; }
+  button:active { transform: translate(2px,2px); box-shadow: 2px 2px 0 #f9a825; }
+
+  #scoreDisplay { font-size: 1.4rem; color: #333; margin: 4px 0; }
+</style>
+</head>
+<body>
+<h1>🍅 トマトインベーダー 🔪</h1>
+<div id="hud">
+  <div>スコア: <span id="score">0</span></div>
+  <div>レベル: <span id="level">1</span></div>
+  <div>残機: <span id="lives">❤️❤️❤️</span></div>
+</div>
+<canvas id="gameCanvas" width="600" height="450"></canvas>
+
+<div id="overlay">
+  <div class="panel" id="startPanel">
+    <h2>🍅 トマトインベーダー</h2>
+    <p>主婦が迫りくるトマトを包丁で撃退！</p>
+    <p>🖱️ マウスで主婦を動かす<br>🖱️ クリックで包丁を投げる</p>
+    <p style="margin-top:10px;font-size:0.9rem;color:#888;">トマトが地面に落ちたら残機が減ります！</p>
+    <button onclick="startGame()">スタート！</button>
+  </div>
+  <div class="panel hidden" id="gameOverPanel">
+    <h2>😭 ゲームオーバー</h2>
+    <div id="scoreDisplay"></div>
+    <button onclick="startGame()">もう一回！</button>
+  </div>
+  <div class="panel hidden" id="clearPanel">
+    <h2>🎉 クリア！</h2>
+    <div id="scoreDisplay2"></div>
+    <p>全部のトマトを撃退したよ！</p>
+    <button onclick="nextLevel()">次のレベルへ！</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let state = 'idle';
+let score = 0, lives = 3, level = 1;
+let player, knives, tomatoes, particles, explosions;
+let mouseX = W/2;
+let animId;
+
+function initGame() {
+  player = { x: W/2, y: H - 50, w: 40, h: 60, speed: 5 };
+  knives = [];
+  tomatoes = [];
+  particles = [];
+  explosions = [];
+  spawnTomatoes();
+}
+
+function spawnTomatoes() {
+  const cols = 8, rows = 3 + Math.min(level-1, 3);
+  const xStart = 50, xGap = (W - 100) / (cols-1);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      tomatoes.push({
+        x: xStart + c * xGap,
+        y: 40 + r * 55,
+        r: 20,
+        alive: true,
+        dx: (1 + level * 0.3) * (Math.random() > 0.5 ? 1 : -1),
+        dy: 0,
+        vy: 0,
+        falling: false,
+        fallTimer: Math.random() * 300 + 100,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
+}
+
+function drawHousewife(x, y) {
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Body (apron)
+  ctx.fillStyle = '#fce4ec';
+  ctx.beginPath();
+  ctx.ellipse(0, 25, 18, 28, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // Apron
+  ctx.fillStyle = '#ef9a9a';
+  ctx.fillRect(-12, 8, 24, 30);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-6, 10, 12, 20);
+
+  // Head
+  ctx.fillStyle = '#ffcc80';
+  ctx.beginPath();
+  ctx.arc(0, -10, 16, 0, Math.PI*2);
+  ctx.fill();
+
+  // Hair
+  ctx.fillStyle = '#5d4037';
+  ctx.beginPath();
+  ctx.arc(0, -18, 16, Math.PI, 0);
+  ctx.fill();
+  ctx.fillRect(-16, -18, 4, 14);
+  ctx.fillRect(12, -18, 4, 14);
+
+  // Eyes
+  ctx.fillStyle = '#333';
+  ctx.beginPath(); ctx.arc(-5, -10, 2.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(5, -10, 2.5, 0, Math.PI*2); ctx.fill();
+
+  // Smile
+  ctx.strokeStyle = '#c0392b';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, -6, 5, 0.2, Math.PI-0.2);
+  ctx.stroke();
+
+  // Arm with knife (raised)
+  ctx.fillStyle = '#ffcc80';
+  ctx.beginPath();
+  ctx.ellipse(22, 5, 6, 14, 0.5, 0, Math.PI*2);
+  ctx.fill();
+
+  // Knife
+  ctx.save();
+  ctx.translate(24, -10);
+  ctx.rotate(-0.4);
+  ctx.fillStyle = '#888';
+  ctx.fillRect(-2, -18, 5, 20);
+  ctx.fillStyle = '#5d4037';
+  ctx.fillRect(-2, 2, 5, 7);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawTomato(t) {
+  if (!t.alive) return;
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  const wobble = Math.sin(t.phase + Date.now()*0.003) * 2;
+  ctx.rotate(wobble * 0.05);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.1)';
+  ctx.beginPath();
+  ctx.ellipse(2, t.r+2, t.r*0.8, 5, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // Body
+  const grad = ctx.createRadialGradient(-5, -5, 2, 0, 0, t.r);
+  grad.addColorStop(0, '#ff6b6b');
+  grad.addColorStop(0.5, '#e53935');
+  grad.addColorStop(1, '#b71c1c');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, t.r, 0, Math.PI*2);
+  ctx.fill();
+
+  // Shine
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath();
+  ctx.arc(-6, -6, 7, 0, Math.PI*2);
+  ctx.fill();
+
+  // Stem
+  ctx.strokeStyle = '#388e3c';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, -t.r);
+  ctx.quadraticCurveTo(5, -t.r-10, 3, -t.r-16);
+  ctx.stroke();
+
+  // Leaves
+  ctx.fillStyle = '#66bb6a';
+  ctx.beginPath();
+  ctx.ellipse(-4, -t.r-2, 8, 4, -0.5, 0, Math.PI*2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(4, -t.r-2, 8, 4, 0.5, 0, Math.PI*2);
+  ctx.fill();
+
+  // Angry eyes
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(-7, 2, 4, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(7, 2, 4, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(-6, 3, 2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(8, 3, 2, 0, Math.PI*2); ctx.fill();
+  // Angry brows
+  ctx.strokeStyle = '#b71c1c';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-11, -2); ctx.lineTo(-4, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(11, -2); ctx.lineTo(4, 0); ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawKnife(k) {
+  ctx.save();
+  ctx.translate(k.x, k.y);
+  ctx.rotate(k.angle);
+  // Blade
+  ctx.fillStyle = '#cfd8dc';
+  ctx.beginPath();
+  ctx.moveTo(-3, -20); ctx.lineTo(3, -20);
+  ctx.lineTo(4, 15); ctx.lineTo(-4, 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#90a4ae';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // Edge shine
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(1, -18); ctx.lineTo(2, 12); ctx.stroke();
+  // Handle
+  ctx.fillStyle = '#8d6e63';
+  ctx.beginPath();
+  ctx.roundRect(-5, 15, 10, 16, 3);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawParticle(p) {
+  ctx.save();
+  ctx.globalAlpha = p.life / p.maxLife;
+  ctx.fillStyle = p.color;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBackground() {
+  // Kitchen feel
+  ctx.fillStyle = '#fffdf5';
+  ctx.fillRect(0, 0, W, H);
+
+  // Floor line
+  ctx.fillStyle = '#fce4ec';
+  ctx.fillRect(0, H-30, W, 30);
+  ctx.strokeStyle = '#f48fb1';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, H-30); ctx.lineTo(W, H-30); ctx.stroke();
+
+  // Tile pattern on floor
+  ctx.strokeStyle = '#f8bbd0';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < W; i += 40) {
+    ctx.beginPath(); ctx.moveTo(i, H-30); ctx.lineTo(i, H); ctx.stroke();
+  }
+
+  // Subtle grid on wall
+  ctx.strokeStyle = 'rgba(244,143,177,0.15)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 50) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H-30); ctx.stroke();
+  }
+  for (let y = 0; y < H-30; y += 50) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+}
+
+function spawnExplosion(x, y) {
+  const colors = ['#ff6b6b','#e53935','#ff8a65','#ffcc02','#fff','#f48fb1'];
+  for (let i = 0; i < 18; i++) {
+    const angle = (i/18)*Math.PI*2;
+    const speed = 2 + Math.random()*4;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle)*speed,
+      vy: Math.sin(angle)*speed,
+      r: 3 + Math.random()*5,
+      color: colors[Math.floor(Math.random()*colors.length)],
+      life: 30 + Math.random()*20,
+      maxLife: 50
+    });
+  }
+}
+
+function update() {
+  // Move player toward mouse
+  const dx = mouseX - player.x;
+  player.x += dx * 0.15;
+  player.x = Math.max(30, Math.min(W-30, player.x));
+
+  // Update knives
+  knives = knives.filter(k => k.y > -30);
+  for (const k of knives) {
+    k.y -= 10;
+    k.angle += 0.2;
+  }
+
+  // Update tomatoes
+  let allDead = true;
+  for (const t of tomatoes) {
+    if (!t.alive) continue;
+    allDead = false;
+    if (!t.falling) {
+      t.x += t.dx * (0.5 + level * 0.1);
+      t.phase += 0.02;
+      if (t.x < 20 || t.x > W-20) t.dx *= -1;
+      t.fallTimer--;
+      if (t.fallTimer <= 0 && Math.random() < 0.003) {
+        t.falling = true;
+        t.vy = 1 + level * 0.5;
+      }
+    } else {
+      t.y += t.vy;
+      t.vy += 0.1;
+      if (t.y > H - 30) {
+        t.alive = false;
+        lives--;
+        updateHUD();
+        if (lives <= 0) { gameOver(); return; }
+      }
+    }
+  }
+
+  if (allDead) { levelClear(); return; }
+
+  // Collision: knives vs tomatoes
+  for (const k of knives) {
+    for (const t of tomatoes) {
+      if (!t.alive) continue;
+      const dx = k.x - t.x, dy = k.y - t.y;
+      if (Math.sqrt(dx*dx+dy*dy) < t.r + 5) {
+        t.alive = false;
+        k.y = -100;
+        score += 10 * level;
+        spawnExplosion(t.x, t.y);
+        updateHUD();
+      }
+    }
+  }
+
+  // Update particles
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy;
+    p.vy += 0.15;
+    p.life--;
+  }
+  particles = particles.filter(p => p.life > 0);
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  for (const t of tomatoes) drawTomato(t);
+  for (const k of knives) drawKnife(k);
+  for (const p of particles) drawParticle(p);
+  drawHousewife(player.x, player.y);
+
+  // Custom cursor indicator
+  ctx.save();
+  ctx.strokeStyle = '#c0392b';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4,4]);
+  ctx.beginPath();
+  ctx.moveTo(mouseX, player.y - 50);
+  ctx.lineTo(mouseX, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function gameLoop() {
+  if (state !== 'playing') return;
+  update();
+  draw();
+  animId = requestAnimationFrame(gameLoop);
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('level').textContent = level;
+  const hearts = '❤️'.repeat(Math.max(0, lives));
+  document.getElementById('lives').textContent = hearts || '💔';
+}
+
+function startGame() {
+  score = 0; lives = 3; level = 1;
+  hideAllPanels();
+  document.getElementById('overlay').classList.add('hidden');
+  state = 'playing';
+  initGame();
+  updateHUD();
+  cancelAnimationFrame(animId);
+  gameLoop();
+}
+
+function gameOver() {
+  state = 'idle';
+  cancelAnimationFrame(animId);
+  document.getElementById('overlay').classList.remove('hidden');
+  document.getElementById('gameOverPanel').classList.remove('hidden');
+  document.getElementById('scoreDisplay').textContent = `スコア: ${score} 点`;
+}
+
+function levelClear() {
+  state = 'idle';
+  cancelAnimationFrame(animId);
+  document.getElementById('overlay').classList.remove('hidden');
+  document.getElementById('clearPanel').classList.remove('hidden');
+  document.getElementById('scoreDisplay2').textContent = `スコア: ${score} 点`;
+}
+
+function nextLevel() {
+  level++;
+  hideAllPanels();
+  document.getElementById('overlay').classList.add('hidden');
+  state = 'playing';
+  initGame();
+  updateHUD();
+  cancelAnimationFrame(animId);
+  gameLoop();
+}
+
+function hideAllPanels() {
+  document.getElementById('startPanel').classList.add('hidden');
+  document.getElementById('gameOverPanel').classList.add('hidden');
+  document.getElementById('clearPanel').classList.add('hidden');
+}
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  mouseX = e.clientX - rect.left;
+});
+
+canvas.addEventListener('click', () => {
+  if (state !== 'playing') return;
+  knives.push({ x: player.x, y: player.y - 30, angle: 0 });
+});
+
+// Touch support
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  mouseX = e.touches[0].clientX - rect.left;
+}, { passive: false });
+
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (state !== 'playing') return;
+  const rect = canvas.getBoundingClientRect();
+  mouseX = e.touches[0].clientX - rect.left;
+  knives.push({ x: player.x, y: player.y - 30, angle: 0 });
+}, { passive: false });
+</script>
+</body>
+</html>
